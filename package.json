@@ -1,0 +1,46 @@
+{
+  "name": "bespoke",
+  "version": "0.1.0",
+  "description": "Tailored, adaptive multi-model agent harness — fit your 1-piece, 2-piece, or 3-piece AI workflow (Gemini, Codex, Claude) to any environment like a bespoke suit.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "bin": {
+    "bespoke": "./bin/bespoke.mjs"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./suits": "./src/suits.mjs",
+    "./guardrails": "./src/guardrails.mjs",
+    "./installer": "./src/installer.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "core/",
+    "skills/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check bin/bespoke.mjs && node --check src/*.mjs && node --check skills/recover-context/scripts/extract-transcript.mjs && npm test",
+    "fit": "node bin/bespoke.mjs fit",
+    "doctor": "node bin/bespoke.mjs doctor"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tygwan/bespoke.git"
+  },
+  "keywords": [
+    "ai-agent",
+    "agent-harness",
+    "orchestrator",
+    "claude-code",
+    "codex",
+    "gemini",
+    "antigravity"
+  ]
+}
