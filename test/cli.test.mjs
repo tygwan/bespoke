@@ -14,7 +14,7 @@ function fixture() {
     const res = spawnSync(process.execPath, [cli, ...args], { cwd: root, env, input, encoding: 'utf8', timeout: 12000 });
     assert.equal(res.error, undefined);
     assert.equal(res.status, status, res.stderr + res.stdout);
-    if (args.includes('--help')) return res.stdout;
+    if (args.includes('--help') || (args[0] === 'logs' && status === 0)) return res.stdout;
     return res.stdout ? JSON.parse(res.stdout) : res.stderr;
   }
   function mock(name, script) {
@@ -23,26 +23,118 @@ function fixture() {
   return { root, env, call, mock };
 }
 
-test('catalog, fit/use and dry-run never write outside the selected homes', () => {
+test('catalog, role selection and job planning work without installation', () => {
   const { call, root, env } = fixture();
   assert.equal(call(['suits']).length, 7);
-  assert.equal(call(['roles', '--suit', 'full', '--no-notion']).length, 6);
-  const plan = call(['fit', '--suit', 'claude-only', '--dry-run']);
-  assert.deepEqual(plan.targets, ['claude']);
+  assert.equal(call(['status']).currentSuit, 'full');
+  assert.match(call(['--help']), /send return a job ID by default/);
+  assert.ok(call(['--help']).includes('inspect --id|--session ID [--tail N]'));
+  env.BESPOKE_SUIT = 'gemini-codex';
+  assert.deepEqual(call(['roles']).map(r => r.role).sort(), ['astra', 'carbon', 'neon', 'sol']);
+  assert.equal(call(['run', '--role', 'astra', '--dry-run']).suit, 'gemini-codex');
+  assert.equal(call(['run', '--suit', 'claude-only', '--role', 'fable', '--dry-run']).phase, 'impl');
+  assert.equal(call(['doctor']).currentSuit, 'gemini-codex');
   assert.deepEqual(fs.readdirSync(root), ['bin']);
-  const mirror = path.join(root, 'mirror');
-  call(['use', 'codex-only', '--mirror-home', mirror]);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(env.BESPOKE_HOME, 'config.json'))).suit, 'codex-only');
-  assert.equal(fs.existsSync(path.join(mirror, '.codex/AGENTS.md')), true);
-  assert.equal(fs.existsSync(path.join(root, '.codex')), false);
-  assert.deepEqual(call(['roles']).map(r => r.role).sort(), ['astra', 'sol']);
-  const help = call(['--help']);
-  assert.match(help, /uninstall \[--targets LIST\] \[--mirror-home DIR\] \[--dry-run\]/);
-  assert.match(help, /send return a job ID by default\. Use --wait to wait for completion/);
-  const removal = call(['uninstall', '--mirror-home', 'mirror', '--dry-run']);
-  assert.ok(removal.removed.some(item => item.path === path.join(mirror, '.codex/AGENTS.md')));
-  call(['uninstall']);
-  assert.equal(fs.existsSync(path.join(mirror, '.codex/AGENTS.md')), false);
+});
+
+test('explicit suit, environment, saved config and defaults have consistent precedence', () => {
+  const { call, env } = fixture();
+  fs.mkdirSync(env.BESPOKE_HOME);
+  const file = path.join(env.BESPOKE_HOME, 'config.json');
+  const config = JSON.stringify({ suit: 'codex-only', includeNotion: true });
+  fs.writeFileSync(file, config);
+  const plan = ['spawn', '--role', 'sol', '--dry-run'];
+  assert.equal(call(plan).suit, 'codex-only');
+  env.BESPOKE_SUIT = 'codex-claude';
+  assert.equal(call(plan).suit, 'codex-claude');
+  assert.equal(call([...plan, '--suit', 'full']).suit, 'full');
+  const roles = (...flags) => call(['roles', ...flags]).map(r => r.role);
+  assert.ok(roles().includes('notion'));
+  assert.ok(!roles('--no-notion').includes('notion'));
+  const notion = ['run', '--role', 'notion', '--dry-run'];
+  assert.match(call([...notion, '--no-notion'], 2), /active --role/);
+  env.BESPOKE_NO_NOTION = '1';
+  assert.ok(!roles('--suit', 'full').includes('notion'));
+  assert.match(call(notion, 2), /active --role/);
+  assert.equal(fs.readFileSync(file, 'utf8'), config);
+  delete env.BESPOKE_NO_NOTION;
+  fs.writeFileSync(file, JSON.stringify({ suit: 'full', includeNotion: false }));
+  assert.match(call(notion, 2), /active --role/);
+});
+
+test('only a missing config permits fallback, all other read and parse failures report the path', () => {
+  const { call, env } = fixture();
+  const file = path.join(env.BESPOKE_HOME, 'config.json');
+  const args = ['run', '--role', 'sol', '--dry-run'];
+  fs.mkdirSync(env.BESPOKE_HOME);
+  assert.equal(call(args).suit, 'full');
+  for (const invalid of ['{', '', 'null', '[]', 'false', '42', '"full"']) {
+    fs.writeFileSync(file, invalid);
+    assert.ok(call(args, 2).includes(file));
+  }
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  assert.ok(call(args, 2).includes(file));
+  assert.equal(fs.existsSync(path.join(env.BESPOKE_HOME, 'state')), false);
+});
+
+test('Windows dry-run resolves execution mode and distro from environment before config', () => {
+  const { call, env, root } = fixture();
+  // Exercise Windows planning on other platforms without invoking wsl.exe.
+  if (process.platform !== 'win32') {
+    const preload = path.join(root, 'windows.cjs');
+    fs.writeFileSync(preload, "Object.defineProperty(process, 'platform', { value: 'win32' });");
+    env.NODE_OPTIONS = '--require ' + JSON.stringify(preload);
+  }
+  const file = path.join(env.BESPOKE_HOME, 'config.json');
+  const plan = ['run', '--role', 'sol', '--dry-run'];
+  fs.mkdirSync(env.BESPOKE_HOME);
+  env.BESPOKE_EXECUTION_MODE = 'wsl';
+  env.BESPOKE_WSL_DISTRO = 'EnvDistro';
+  assert.equal(call(plan).wslDistro, 'EnvDistro');
+  fs.writeFileSync(file, JSON.stringify({ executionMode: 'native', wslDistro: 'SavedDistro' }));
+  const bridged = call(plan);
+  assert.equal(bridged.executionMode, 'wsl');
+  assert.equal(bridged.wslDistro, 'EnvDistro');
+  delete env.BESPOKE_WSL_DISTRO;
+  assert.equal(call(plan).wslDistro, 'SavedDistro');
+  delete env.BESPOKE_EXECUTION_MODE;
+  assert.equal(call(plan).executionMode, 'native');
+  for (const invalid of ['bridge', '', null]) {
+    fs.writeFileSync(file, JSON.stringify({ executionMode: invalid }));
+    assert.match(call(plan, 2), /executionMode/);
+  }
+  fs.writeFileSync(file, JSON.stringify({ executionMode: 'auto' }));
+  assert.equal(call(plan).status, 'planned');
+  env.BESPOKE_EXECUTION_MODE = 'bridge';
+  assert.match(call(plan, 2), /BESPOKE_EXECUTION_MODE/);
+});
+
+test('roles, doctor and status reject unknown suits as usage errors', () => {
+  const { call, env } = fixture();
+  fs.mkdirSync(env.BESPOKE_HOME);
+  fs.writeFileSync(path.join(env.BESPOKE_HOME, 'config.json'), JSON.stringify({ suit: 'missing' }));
+  for (const command of ['roles', 'doctor', 'status']) assert.match(call([command], 2), /Unknown suit "missing"/);
+  assert.match(call(['roles', '--suit', 'constructor'], 2), /Unknown suit "constructor"/);
+  assert.match(call(['roles', '--suit', ''], 2), /Unknown suit ""/);
+  assert.equal(call(['roles', '--suit', 'codex-only']).length, 2);
+});
+
+test('send selects the explicit suit, environment, previous job or saved config in order', () => {
+  const { call, env, root } = fixture();
+  const state = path.join(env.BESPOKE_HOME, 'state');
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(env.BESPOKE_HOME, 'config.json'), JSON.stringify({ suit: 'codex-only' }));
+  const file = path.join(state, 'previous.meta.json');
+  const previous = { status: 'DONE', nativeSessionId: 'session', role: 'astra', phase: 'impl', cwdHost: root };
+  const send = ['send', '--id', 'previous', '--dry-run'];
+  fs.writeFileSync(file, JSON.stringify(previous));
+  assert.equal(call(send).suit, 'codex-only');
+  fs.writeFileSync(file, JSON.stringify({ ...previous, suit: 'codex-claude' }));
+  assert.equal(call(send).suit, 'codex-claude');
+  env.BESPOKE_SUIT = 'gemini-codex';
+  assert.equal(call(send).suit, 'gemini-codex');
+  assert.equal(call([...send, '--suit', 'full']).suit, 'full');
 });
 
 test('guardrails run before dry-run and recover implementation history after a review', () => {
@@ -226,6 +318,7 @@ test('stream-json watcher collects telemetry, classifies failures and stops stuc
   assert.deepEqual(done.files_touched, ['foo']);
   assert.deepEqual(done.commands_run, ['pwd']);
   assert.equal(call(['inspect', '--session', 'demo']).output, '완료되었습니다');
+  assert.equal(call(['logs', '--id', done.jobId]), '완료되었습니다\n');
   assert.equal(call(['sessions']).byTask.demo.phase, 'impl');
   assert.ok(call(['ls']).some(e => e.jobId === done.jobId));
   assert.equal(call(run('--prompt', 'AUTH'), 1).status, 'AUTH_REQUIRED');
@@ -237,7 +330,8 @@ test('stream-json watcher collects telemetry, classifies failures and stops stuc
 });
 
 test('Codex JSON, background spawn, wait and send round-trip in non-Git directory', posix, () => {
-  const { call, mock } = fixture();
+  const { call, mock, env } = fixture();
+  env.BESPOKE_SUIT = 'gemini-codex';
   mock('codex', `
     const fs = require('node:fs');
     const args = process.argv.slice(2);
@@ -252,9 +346,10 @@ test('Codex JSON, background spawn, wait and send round-trip in non-Git director
     emit({type:'turn.completed',usage:{input_tokens:19}});
   `);
   assert.equal(call(['doctor']).auth.codex, 'authenticated');
-  assert.equal(call(['fit', '--dry-run']).suit, 'codex-only');
-  const job = call(['spawn', '--role', 'sol', '--suit', 'full', '--phase', 'verify', '--task', 'demo', '--add-dir', '.', '--prompt', 'review']);
+  assert.equal(call(['doctor']).recommendedSuit, 'codex-only');
+  const job = call(['spawn', '--role', 'sol', '--phase', 'verify', '--task', 'demo', '--add-dir', '.', '--prompt', 'review']);
   assert.equal(job.status, 'running');
+  assert.equal(job.suit, 'gemini-codex');
   const result = call(['wait', '--id', job.jobId]);
   assert.equal(result.output, 'first');
   assert.deepEqual(result.files_touched, ['example']);
@@ -299,12 +394,19 @@ test('recover-context extracts local transcript evidence for a handoff', () => {
   const rows = [{ type: 'USER_INPUT', content: '<USER_REQUEST>Preserve spaces</USER_REQUEST>' },
     { type: 'PLANNER_RESPONSE', input_tokens: 10, tool_calls: [
       { name: 'run_command', args: { CommandLine: 'bespoke run --role sol' } },
+      { name: 'run_command', args: { CommandLine: 'node "/path/to/bin/bespoke.mjs" run --role sol' } },
+      { name: 'run_command', args: { CommandLine: "node '/path with spaces/bin/bespoke.mjs' spawn --role sol" } },
+      { name: 'run_command', args: { CommandLine: 'node /path/to/bin/bespoke.mjs send --id job' } },
+      { name: 'run_command', args: { CommandLine: 'node "/path/to/bin/bespoke.mjs" roles' } },
     ] }];
   fs.writeFileSync(input, rows.map(row => JSON.stringify(row)).join('\n'));
   const res = spawnSync(process.execPath, [extractor, '--transcript', input, '--out', out], { env, cwd: root, encoding: 'utf8' });
   assert.equal(res.status, 0, res.stderr);
   const metrics = JSON.parse(res.stdout);
-  assert.equal(metrics.workerRunsCount, 1);
+  assert.equal(metrics.workerRunsCount, 4);
   assert.equal(metrics.latestContextTokens, 10);
-  assert.match(fs.readFileSync(out, 'utf8'), /Preserve spaces/);
+  const digest = fs.readFileSync(out, 'utf8');
+  assert.match(digest, /Preserve spaces/);
+  assert.ok(digest.includes('node "/path/to/bin/bespoke.mjs" run --role sol'));
+  assert.doesNotMatch(digest, /bespoke\.mjs" roles/);
 });

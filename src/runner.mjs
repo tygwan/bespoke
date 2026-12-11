@@ -4,11 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { getStateDir, getLogsDir, getSessionsFile, toWslPath, loadConfig } from './config.mjs';
+import { getStateDir, getLogsDir, getSessionsFile, toWslPath, loadConfig, resolveSuitOptions } from './config.mjs';
 import { detectDefaultWslDistro, PORTABLE_POSIX_PATH } from './detect.mjs';
 import { getSuit, getSuitRoles } from './suits.mjs';
 import { clampEffort, evaluateGuardrails, resolveAgyModel } from './guardrails.mjs';
 import { decoratePrompt } from './prompt.mjs';
+import { usageError } from './errors.mjs';
+export { usageError };
 
 const here = fileURLToPath(import.meta.url);
 const own = (obj, key) => Object.hasOwn(obj, key) ? obj[key] : null;
@@ -108,10 +110,6 @@ function lastImplementation(reg, task) {
   return rows.sort(newestFirst)[0];
 }
 
-export function usageError(message) {
-  return Object.assign(new Error(message), { exitCode: 2 });
-}
-
 export function numberOption(value, fallback, integer = false) {
   if (value === undefined) return fallback;
   const n = Number(value);
@@ -122,9 +120,10 @@ export function numberOption(value, fallback, integer = false) {
 }
 
 export function prepareJob(flags, rawPrompt = '', config = loadConfig()) {
-  const suit = getSuit(flags.suit || config.suit);
+  const { suit: name, includeNotion } = resolveSuitOptions(flags, config);
+  const suit = getSuit(name);
   if (!suit?.providers) throw usageError('Unknown suit');
-  const roles = getSuitRoles(suit.name, config);
+  const roles = getSuitRoles(suit.name, { modelOverrides: config.modelOverrides, includeNotion });
   const role = flags.role;
   const spec = own(roles, role);
   if (!spec) throw usageError(`Choose an active --role from ${Object.keys(roles).join(', ')}`);

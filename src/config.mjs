@@ -1,12 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-export const PACKAGE_ROOT = path.resolve(__dirname, '..');
+import { usageError } from './errors.mjs';
 
 export function getBespokeHome() {
   if (process.env.BESPOKE_HOME) return path.resolve(process.env.BESPOKE_HOME);
@@ -29,20 +24,6 @@ export function getSessionsFile() {
   return path.join(getStateDir(), 'sessions.json');
 }
 
-export function getBackupsDir() {
-  return path.join(getBespokeHome(), 'backups');
-}
-
-export function isWslRuntime() {
-  if (process.platform !== 'linux') return false;
-  if (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return true;
-  try {
-    return /microsoft|wsl/i.test(fs.readFileSync('/proc/version', 'utf8'));
-  } catch {
-    return false;
-  }
-}
-
 export function toWslPath(inputPath) {
   if (!inputPath) return null;
   const p = String(inputPath).trim();
@@ -60,67 +41,36 @@ export function toWslPath(inputPath) {
   return normalized;
 }
 
-export function normalizeExecPath(inputPath, useWslBridge = false) {
-  if (!inputPath) return null;
-  return useWslBridge ? toWslPath(inputPath) : path.resolve(String(inputPath));
-}
-
-export function defaultConfig() {
+export function resolveSuitOptions(flags, { suit = 'full', includeNotion }) {
   return {
-    version: 1,
-    suit: 'full',
-    includeNotion: true,
-    targets: ['gemini', 'claude', 'codex'],
-    executionMode: process.platform === 'win32' ? 'auto' : 'native',
-    wslDistro: process.env.BESPOKE_WSL_DISTRO || null,
-    modelOverrides: {},
-    updatedAt: null,
+    suit: flags.suit ?? process.env.BESPOKE_SUIT ?? suit,
+    includeNotion: !flags['no-notion'] && process.env.BESPOKE_NO_NOTION !== '1' && includeNotion !== false,
   };
 }
 
-export function loadConfig() {
-  const cfgPath = getConfigPath();
-  if (!fs.existsSync(cfgPath)) return defaultConfig();
+export function loadConfig(flags = {}) {
+  const file = getConfigPath();
+  let saved = {};
   try {
-    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    return {
-      ...defaultConfig(),
-      ...raw,
-      modelOverrides: raw.modelOverrides && typeof raw.modelOverrides === 'object' ? raw.modelOverrides : {},
-    };
-  } catch {
-    return defaultConfig();
+    saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      throw usageError(`Cannot load ${file}: ${err instanceof SyntaxError ? 'invalid JSON' : err.message}`);
+    }
   }
-}
-
-export function saveConfig(nextConfig) {
-  const cfgPath = getConfigPath();
-  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
-  const merged = {
-    ...defaultConfig(),
-    ...nextConfig,
-    updatedAt: new Date().toISOString(),
-  };
-  fs.writeFileSync(cfgPath, JSON.stringify(merged, null, 2) + '\n', 'utf8');
-  return merged;
-}
-
-export function resolveTargetPaths(homeDir = os.homedir()) {
+  if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) {
+    throw usageError(`Expected a JSON object in ${file}`);
+  }
+  const { executionMode: savedMode = process.platform === 'win32' ? 'auto' : 'native' } = saved;
+  const executionMode = process.env.BESPOKE_EXECUTION_MODE ?? savedMode;
+  if (!['auto', 'native', 'wsl'].includes(executionMode)) {
+    const source = process.env.BESPOKE_EXECUTION_MODE !== undefined ? 'BESPOKE_EXECUTION_MODE' : file;
+    throw usageError(`Invalid executionMode in ${source}. Expected auto, native or wsl.`);
+  }
   return {
-    gemini: {
-      name: 'gemini',
-      instructionFile: path.join(homeDir, '.gemini', 'GEMINI.md'),
-      skillsDir: path.join(homeDir, '.gemini', 'config', 'skills'),
-    },
-    claude: {
-      name: 'claude',
-      instructionFile: path.join(homeDir, '.claude', 'CLAUDE.md'),
-      skillsDir: path.join(homeDir, '.claude', 'skills'),
-    },
-    codex: {
-      name: 'codex',
-      instructionFile: path.join(homeDir, '.codex', 'AGENTS.md'),
-      skillsDir: path.join(homeDir, '.codex', 'skills'),
-    },
+    ...resolveSuitOptions(flags, saved),
+    executionMode,
+    wslDistro: process.env.BESPOKE_WSL_DISTRO || saved.wslDistro || null,
+    modelOverrides: saved.modelOverrides && typeof saved.modelOverrides === 'object' ? saved.modelOverrides : {},
   };
 }

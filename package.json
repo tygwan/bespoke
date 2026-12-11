@@ -1,7 +1,7 @@
 {
   "name": "bespoke",
   "version": "0.1.0",
-  "description": "Tailored, adaptive multi-model agent harness — fit your 1-piece, 2-piece, or 3-piece AI workflow (Gemini, Codex, Claude) to any environment like a bespoke suit.",
+  "description": "Skill-first agent harness with Markdown suits and a zero-dependency multi-provider runtime.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -13,21 +13,21 @@
   "exports": {
     ".": "./src/index.mjs",
     "./suits": "./src/suits.mjs",
-    "./guardrails": "./src/guardrails.mjs",
-    "./installer": "./src/installer.mjs"
+    "./guardrails": "./src/guardrails.mjs"
   },
   "files": [
     "bin/",
     "src/",
     "core/",
+    "suits/",
     "skills/",
     "README.md",
+    "SETUP.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs",
-    "check": "node --check bin/bespoke.mjs && node --check src/*.mjs && node --check skills/recover-context/scripts/extract-transcript.mjs && npm test",
-    "fit": "node bin/bespoke.mjs fit",
+    "test": "node --test",
+    "check": "node --check bin/bespoke.mjs && node --check skills/recover-context/scripts/extract-transcript.mjs && npm test",
     "doctor": "node bin/bespoke.mjs doctor"
   },
   "repository": {

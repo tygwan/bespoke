@@ -5,8 +5,8 @@ description: Write a compact phase-transition handoff and a starter prompt when 
 
 # 세션 인계 / Handoff
 
-1. 현재 저장소에서 `git status -sb`, `git worktree list`, `git log -5 --oneline`, `bespoke sessions --cwd .`를 확인한다.
-2. 대화 로그가 있으면 형제 스킬 recover-context의 `scripts/extract-transcript.mjs`를 실행한다. 아래 명령은 이 SKILL.md가 있는 디렉터리 기준이다. 출력 파일은 작업의 아티팩트 폴더에 둔다.
+1. 현재 저장소에서 `git status -sb`, `git worktree list`, `git log -5 --oneline`을 확인한다. 런타임을 사용한 작업은 `bespoke sessions --cwd .`도 확인한다.
+2. 대화 로그, Node.js 및 recover-context가 있으면 형제 스킬 recover-context의 `scripts/extract-transcript.mjs`를 실행한다. 아래 명령은 이 SKILL.md가 있는 디렉터리 기준이다. 출력 파일은 작업의 아티팩트 폴더에 둔다.
 
    ```sh
    node ../recover-context/scripts/extract-transcript.mjs --conversation-id ID --out /path/to/artifacts/digest.md

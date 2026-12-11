@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { resolveSuitOptions } from '../src/config.mjs';
 import { listSuits, getSuitRoles, selectSuitForProviders } from '../src/suits.mjs';
 
 test('model overrides reject Haiku and keep default thinking within the role effort band', () => {
   const roles = modelOverrides => getSuitRoles('full', { modelOverrides });
   assert.throws(() => roles({ notion: 'haiku' }), /haiku/i);
   assert.throws(() => roles({ fable: { model: 'claude-HAIKU-4' } }), /haiku/i);
+  for (const model of [undefined, false, 0, null, {}, [], '', '   ']) {
+    assert.throws(() => roles({ sol: { model } }), /non-empty model name for sol/);
+  }
+  assert.equal(roles({ sol: { model: '  replacement  ' } }).sol.model, 'replacement');
   const overridden = roles({
     sol: { thinking: 'low' }, fable: { thinking: 'max' }, astra: { thinking: 'unknown' }, notion: { thinking: 'medium' },
   });
@@ -36,4 +41,13 @@ test('each provider subset selects exactly one suit and its active roles', () =>
   assert.equal(getSuitRoles('claude-only').fable.readOnly, false);
   assert.equal(getSuitRoles('claude-only').fable.defaultPhase, 'impl');
   assert.equal(getSuitRoles('full').fable.readOnly, true);
+});
+
+test('per-command suit and Notion options select the same catalog as Markdown setup', () => {
+  for (const { name } of listSuits()) {
+    const options = resolveSuitOptions({ suit: name, 'no-notion': true }, { suit: 'full', includeNotion: true });
+    assert.equal(options.suit, name);
+    const expected = Object.keys(getSuitRoles(name)).filter(role => role !== 'notion');
+    assert.deepEqual(Object.keys(getSuitRoles(options.suit, options)), expected);
+  }
 });

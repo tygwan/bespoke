@@ -159,7 +159,7 @@ function main() {
             });
           } else if (name === 'run_command') {
             const cmd = String(args.CommandLine || '').replace(/^"|"$/g, '');
-            if (/\b(bespoke\s+(?:run|send|spawn)|orch\.mjs|run-worker\.mjs|claude\s+-p|codex\s+exec|agy\s+.*-p)\b/.test(cmd)) {
+            if (/\b(bespoke(?:\.mjs)?["']?\s+(?:run|send|spawn)|orch\.mjs|run-worker\.mjs|claude\s+-p|codex\s+exec|agy\s+.*-p)\b/.test(cmd)) {
               workerRuns.push({
                 step,
                 ts,

@@ -1,4 +1,5 @@
 import { clampEffort } from './guardrails.mjs';
+import { usageError } from './errors.mjs';
 
 /**
  * Suit catalog and 7 clean model-centric roles for `bespoke`.
@@ -132,7 +133,6 @@ export const SUITS = Object.freeze({
     providers: ['agy', 'codex', 'claude'],
     moderator: 'Gemini 4 Neon (xhigh)',
     independenceMode: 'cross-provider',
-    defaultTargets: ['gemini', 'claude', 'codex'],
     description: '3사 풀정장. Neon 자율 지휘 아래 Astra/Sol 구현·검증, Fable/Opus 감사, Carbon 문구, Sonnet Notion까지 전부 활용.',
   }),
   'gemini-codex': Object.freeze({
@@ -142,7 +142,6 @@ export const SUITS = Object.freeze({
     providers: ['agy', 'codex'],
     moderator: 'Gemini 4 Neon (xhigh)',
     independenceMode: 'cross-provider',
-    defaultTargets: ['gemini', 'codex'],
     description: 'Neon(UI·지휘·GPT 검증) + Astra/Sol(핵심 로직·Gemini 검증) 2사 교차 체계.',
   }),
   'gemini-claude': Object.freeze({
@@ -152,7 +151,6 @@ export const SUITS = Object.freeze({
     providers: ['agy', 'claude'],
     moderator: 'Gemini 4 Neon (xhigh)',
     independenceMode: 'cross-provider',
-    defaultTargets: ['gemini', 'claude'],
     description: 'Neon/Carbon(구현·문구·지휘) + Fable/Opus(독립 비평·고위험 감사) + Sonnet(Notion) 2사 교차 체계.',
   }),
   'codex-claude': Object.freeze({
@@ -162,7 +160,6 @@ export const SUITS = Object.freeze({
     providers: ['codex', 'claude'],
     moderator: 'Claude / Codex Moderator',
     independenceMode: 'cross-provider',
-    defaultTargets: ['claude', 'codex'],
     description: 'Astra/Sol(구현·테스트) + Fable/Opus(설계·UI/UX·보안 교차 감사) + Sonnet(Notion) 2사 교차 체계.',
   }),
   'claude-only': Object.freeze({
@@ -172,7 +169,6 @@ export const SUITS = Object.freeze({
     providers: ['claude'],
     moderator: 'Claude Moderator',
     independenceMode: 'fresh-session',
-    defaultTargets: ['claude'],
     description: 'Claude 단독 환경. Fable/Opus/Sonnet으로 운영하며 독립검증은 컨텍스트를 분리한 신규 세션(Fresh Session)으로 강제.',
   }),
   'codex-only': Object.freeze({
@@ -182,7 +178,6 @@ export const SUITS = Object.freeze({
     providers: ['codex'],
     moderator: 'Codex Moderator',
     independenceMode: 'fresh-session',
-    defaultTargets: ['codex'],
     description: 'Codex 단독 환경. Astra(핵심 구현)와 Sol(high~, 신규 세션 독립검증·테스트)으로 분리 운영.',
   }),
   'gemini-only': Object.freeze({
@@ -192,14 +187,14 @@ export const SUITS = Object.freeze({
     providers: ['agy'],
     moderator: 'Gemini 4 Neon (xhigh)',
     independenceMode: 'fresh-session',
-    defaultTargets: ['gemini'],
     description: 'Gemini/Antigravity 단독 환경. Neon(구현 + 신규 세션 독립검증)과 Carbon(문구)으로 운영.',
   }),
 });
 
-export function getSuit(suitName) {
-  const key = String(suitName || 'full').trim().toLowerCase();
-  return SUITS[key] || null;
+export function getSuit(suitName = 'full') {
+  if (typeof suitName !== 'string') return null;
+  const key = suitName.trim().toLowerCase();
+  return Object.hasOwn(SUITS, key) ? SUITS[key] : null;
 }
 
 export function listSuits() {
@@ -224,7 +219,7 @@ export function selectSuitForProviders(availableProviders) {
 
 export function getSuitRoles(suitName, { includeNotion = true, modelOverrides = {} } = {}) {
   const suit = getSuit(suitName);
-  if (!suit) throw new Error(`Unknown suit "${suitName}". Valid suits: ${Object.keys(SUITS).join(', ')}`);
+  if (!suit) throw usageError(`Unknown suit ${JSON.stringify(suitName)}. Valid suits: ${Object.keys(SUITS).join(', ')}`);
 
   const providerSet = new Set(suit.providers);
   const active = {};
@@ -233,7 +228,8 @@ export function getSuitRoles(suitName, { includeNotion = true, modelOverrides = 
     if (!providerSet.has(baseSpec.provider)) continue;
     if (baseSpec.optionalModule === 'notion' && !includeNotion) continue;
 
-    const override = modelOverrides && modelOverrides[roleName];
+    const setting = modelOverrides?.[roleName];
+    const override = typeof setting === 'string' ? { model: setting } : setting;
     const spec = { ...baseSpec };
 
     // In Claude-only 1-piece suit, allow `fable` to act as a writable implementation worker if phase=impl.
@@ -243,14 +239,15 @@ export function getSuitRoles(suitName, { includeNotion = true, modelOverrides = 
       spec.strengths = '구현·리팩토링 및 심층 UI/UX·구조 비평(--phase verify 시 자동 읽기 전용)';
     }
 
-    if (typeof override === 'string' && override.trim()) {
-      spec.model = override.trim();
-    } else if (override && typeof override === 'object') {
-      if (override.model) spec.model = override.model;
-      if (override.thinking !== undefined) {
-        if (typeof override.thinking !== 'string') throw new Error(`Expected a thinking level for ${roleName}`);
-        spec.thinking = clampEffort(roleName, spec, override.thinking).effort;
+    if (override && Object.hasOwn(override, 'model')) {
+      if (typeof override.model !== 'string' || !override.model.trim()) {
+        throw usageError(`Expected a non-empty model name for ${roleName}`);
       }
+      spec.model = override.model.trim();
+    }
+    if (override?.thinking !== undefined) {
+      if (typeof override.thinking !== 'string') throw new Error(`Expected a thinking level for ${roleName}`);
+      spec.thinking = clampEffort(roleName, spec, override.thinking).effort;
     }
     if (/haiku/i.test(spec.model)) throw new Error(`Haiku model overrides are not allowed for ${roleName}`);
 

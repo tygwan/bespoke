@@ -3,17 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  checkAuth, detectEnvironment, findJob, getConfigPath, getLogsDir, getSuit, getSuitRoles,
-  installSuit, jobLogs, listJobs, listSuits, loadConfig, numberOption, prepareJob,
-  readSessions, saveConfig, startJob, toWslPath, uninstallSuit, usageError, waitForJob,
+  checkAuth, detectEnvironment, findJob, getLogsDir, getSuit, getSuitRoles,
+  jobLogs, listJobs, listSuits, loadConfig, numberOption, prepareJob,
+  readSessions, startJob, toWslPath, usageError, waitForJob,
 } from '../src/index.mjs';
 
-const help = `bespoke — fit a multi-model agent harness
+const help = `bespoke — skill-first multi-model runtime
 
-  fit [--suit NAME] [--targets LIST] [--mirror-home DIR] [--no-notion] [--replace] [--dry-run]
-  use SUIT [--targets LIST] [--mirror-home DIR] [--no-notion] [--dry-run]
   suits | roles [--suit NAME] [--no-notion] | doctor | status
-  run|spawn --role ROLE [--suit NAME] [--phase impl|verify|test|copy|notion] [--implemented-by ROLE]
+  run|spawn --role ROLE [--suit NAME] [--no-notion] [--phase impl|verify|test|copy|notion] [--implemented-by ROLE]
       [--task NAME | --continue-task NAME] [--resume ID] [--fork] [--cwd DIR]
       [--effort LEVEL | --thinking LEVEL] [--agents FILE] [--image FILE] [--add-dir DIR]
       [--ui-ux] [--allow-edits] [--no-strict-mcp] [--autocompact SIZE] [--permission-mode MODE]
@@ -21,34 +19,27 @@ const help = `bespoke — fit a multi-model agent harness
       [--max-budget-usd USD] [--max-output-chars N] [--format json|md]
       [--prompt TEXT | --prompt-file FILE | --stdin] [--wait] [--dry-run]
   send --id JOB|TASK|SESSION [--wait] [prompt and run options]
-  wait --id ID[,ID...] [--timeout SECONDS] | logs --id ID | inspect --session ID [--tail N]
-  sessions [--cwd DIR] | ls | uninstall [--targets LIST] [--mirror-home DIR] [--dry-run]
+  wait --id ID[,ID...] [--timeout SECONDS] | logs --id ID | inspect --id|--session ID [--tail N]
+  sessions [--cwd DIR] | ls
 
 run waits for completion. spawn and send return a job ID by default. Use --wait to wait for completion.
-Repeat --agents, --image and --add-dir as needed.`;
+Repeat --agents, --image and --add-dir as needed.
+Set BESPOKE_SUIT to select a suit and BESPOKE_NO_NOTION=1 to disable the Notion role.`;
 
-const runOptions = 'role suit phase implemented-by task continue-task resume fork cwd effort thinking agents image add-dir ui-ux allow-edits no-strict-mcp autocompact permission-mode allowed-tools disallowed-tools timeout max-consecutive-errors max-budget-usd max-output-chars format prompt prompt-file stdin wait dry-run';
+const runOptions = 'role suit no-notion phase implemented-by task continue-task resume fork cwd effort thinking agents image add-dir ui-ux allow-edits no-strict-mcp autocompact permission-mode allowed-tools disallowed-tools timeout max-consecutive-errors max-budget-usd max-output-chars format prompt prompt-file stdin wait dry-run';
 const optionNames = {
-  fit: 'suit targets no-notion mirror-home replace dry-run', use: 'targets no-notion mirror-home dry-run',
   suits: '', roles: 'suit no-notion', doctor: '', status: '', run: runOptions, spawn: runOptions,
   send: 'id ' + runOptions, wait: 'id timeout', logs: 'id session', sessions: 'cwd', inspect: 'session id tail',
-  ls: '', uninstall: 'targets mirror-home dry-run',
+  ls: '',
 };
-const boolean = new Set('no-notion replace dry-run fork ui-ux allow-edits no-strict-mcp stdin wait'.split(' '));
+const boolean = new Set('no-notion dry-run fork ui-ux allow-edits no-strict-mcp stdin wait'.split(' '));
 const repeated = new Set(['agents', 'image', 'add-dir']);
 function readFlags(cmd, args) {
   const options = Object.fromEntries(optionNames[cmd].split(' ').filter(Boolean)
     .map(k => [k, { type: boolean.has(k) ? 'boolean' : 'string', multiple: repeated.has(k) }]));
   try {
-    return parseArgs({ args, options, allowPositionals: cmd === 'use' });
+    return parseArgs({ args, options, allowPositionals: false });
   } catch (err) { throw usageError(err.message); }
-}
-
-function targets(value) {
-  if (value === undefined) return undefined;
-  const names = [...new Set(value.split(',').map(s => s.trim().toLowerCase()))];
-  if (!names.every(t => ['gemini', 'claude', 'codex'].includes(t))) throw usageError('Expected gemini,claude,codex target names');
-  return names;
 }
 
 function promptText(f) {
@@ -69,7 +60,7 @@ function resumeFlags(flags) {
   const prev = findJob(flags.id || flags.task);
   if (!prev.nativeSessionId || prev.status === 'running') throw usageError('No completed session available to send to');
   return {
-    role: prev.role, suit: prev.suit, task: prev.task, phase: prev.phase, 'implemented-by': prev.implementedBy,
+    role: prev.role, suit: process.env.BESPOKE_SUIT ?? prev.suit, task: prev.task, phase: prev.phase, 'implemented-by': prev.implementedBy,
     cwd: prev.executionMode === 'wsl' ? prev.cwd : prev.cwdHost, 'ui-ux': prev.uiUx, 'allow-edits': prev.allowEdits,
     effort: flags.effort || flags.thinking || prev.thinking,
     'no-strict-mcp': !prev.strictMcp, autocompact: prev.autocompact, agents: prev.agentsFiles,
@@ -83,36 +74,19 @@ function resumeFlags(flags) {
 async function main([cmd, ...args]) {
   if (!cmd || ['help', '--help', '-h'].includes(cmd) || args.includes('--help')) return console.log(help);
   if (!Object.hasOwn(optionNames, cmd)) throw usageError(`Unknown command "${cmd}"`);
-  const { values: f, positionals } = readFlags(cmd, args);
-  const config = loadConfig();
+  const { values: f } = readFlags(cmd, args);
+  const config = loadConfig(f);
   const detect = () => detectEnvironment({ preferredMode: config.executionMode, wslDistro: config.wslDistro });
   if (cmd === 'suits') return output(listSuits());
   if (cmd === 'roles') {
-    const roles = getSuitRoles(f.suit || config.suit, { ...config, includeNotion: config.includeNotion && !f['no-notion'] });
+    const roles = getSuitRoles(config.suit, config);
     return output(Object.entries(roles).map(([role, spec]) => ({ role, ...spec })));
   }
   if (cmd === 'doctor' || cmd === 'status') {
+    const suit = getSuit(config.suit);
+    if (!suit) throw usageError(`Unknown suit ${JSON.stringify(config.suit)}`);
     const env = detect();
-    return output({ ...env, currentSuit: fs.existsSync(getConfigPath()) ? config.suit : null, auth: checkAuth(env) });
-  }
-  if (cmd === 'fit' || cmd === 'use') {
-    if (cmd === 'use' && positionals.length !== 1) throw usageError('use requires one suit name');
-    const env = detect();
-    const name = positionals[0] || f.suit || env.recommendedSuit;
-    if (!name) throw usageError('No provider detected. Select an explicit suit with --suit');
-    const suit = getSuit(name);
-    if (!suit?.providers) throw usageError(`Unknown suit "${name}"`);
-    const homeDir = f['mirror-home'] ? path.resolve(f['mirror-home']) : config.mirrorHome;
-    const includeNotion = !f['no-notion'] && (cmd === 'fit' || config.includeNotion);
-    const plan = installSuit({ suitName: suit.name, targets: targets(f.targets), dryRun: !!f['dry-run'],
-      replaceUnmanaged: !!f.replace, includeNotion, modelOverrides: config.modelOverrides, homeDir });
-    if (!plan.dryRun) saveConfig({ ...config, suit: suit.name, targets: plan.targets, includeNotion,
-      mirrorHome: homeDir, executionMode: env.executionMode, wslDistro: env.wslDistro });
-    return output({ ...plan, configPath: getConfigPath(), recommendedSuit: env.recommendedSuit });
-  }
-  if (cmd === 'uninstall') {
-    const homeDir = f['mirror-home'] ? path.resolve(f['mirror-home']) : config.mirrorHome;
-    return output(uninstallSuit({ targets: targets(f.targets), homeDir, dryRun: !!f['dry-run'] }));
+    return output({ ...env, currentSuit: suit.name, auth: checkAuth(env) });
   }
   if (['run', 'spawn', 'send'].includes(cmd)) {
     if (f.format && !['json', 'md'].includes(f.format)) throw usageError('Expected --format json|md');

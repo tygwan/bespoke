@@ -19,4 +19,4 @@ node scripts/extract-transcript.mjs --conversation-id ID --out /path/to/artifact
 - **상충** — 최신 사용자 결정과 프로젝트 지침·승인 범위를 대조하고 해결이 필요한 충돌을 표시한다.
 - **누락** — 압축 전의 미완료 요구, 검사 기준, 실패 교훈을 복구한다.
 
-`git status -sb`, `git worktree list`, `git log -5 --oneline`, `bespoke sessions --cwd .`로 실제 상태를 대조한다. 현재 목표, 세 축의 발견 사항, 검증된 작업 상태와 바로 수행할 다음 단계를 보고한다.
+`git status -sb`, `git worktree list`, `git log -5 --oneline`으로 실제 상태를 대조한다. 런타임을 사용한 작업은 `bespoke sessions --cwd .`도 확인한다. 현재 목표, 세 축의 발견 사항, 검증된 작업 상태와 바로 수행할 다음 단계를 보고한다.
